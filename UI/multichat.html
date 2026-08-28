@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <title>虚拟校园场景生成</title>
+    <script>
+        const cssLink = document.createElement('link');
+        cssLink.rel = 'stylesheet';
+        cssLink.href = `/UI/multichat.css?v=${new Date().getTime()}`;
+        document.head.appendChild(cssLink);
+    </script>
+</head>
+<body>
+<div class="app-container">
+    <div class="sidebar">
+        <div class="sidebar-header">
+            <button class="new-chat-btn" onclick="createNewSession()">
+                <span class="plus-icon">+</span> 新增对话
+            </button>
+        </div>
+        <div class="sessions-list" id="sessions-list"></div>
+        
+        <div class="sidebar-footer" style="padding: 15px; border-top: 1px solid #3f4150; margin-top: auto;">
+            <button class="action-btn" onclick="openGalleryModal()" style="width: 100%; text-align: left; padding: 12px; border-radius: 8px; background: rgba(25,195,125,0.1); color: #19c37d; border: 1px solid rgba(25,195,125,0.3); cursor: pointer; display: flex; align-items: center; gap: 10px; transition: all 0.2s; font-weight: bold;">
+                <span style="font-size: 1.2em;">🖼️</span> 
+                <span>生成历史记录</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="chat-main">
+        <div class="chat-header">
+            <div class="chat-title" id="chat-title">虚拟校园场景生成</div>
+            <div class="chat-actions">
+                <button class="action-btn" onclick="openDashboardModal()" title="数据分析">📊</button>
+                <button class="action-btn" onclick="deleteCurrentSession()" title="删除当前对话">🗑️</button>
+                <button class="action-btn" onclick="handleLogout()" title="退出登录">🚪</button>
+            </div>
+        </div>
+
+        <div class="messages-container" id="messages">
+            <div class="welcome-message">
+                <h2>👋 你好！</h2>
+                <p>请描述你想要的校园场景，我会为你生成对应图片。</p>
+            </div>
+        </div>
+
+        <div class="input-wrapper" style="position: relative;">
+            <input type="file" id="image-upload" accept="image/*" style="display: none;" onchange="handleImageSelect(event)">
+
+            <button type="button" class="action-btn" style="padding: 8px; color: #8e8ea0; cursor: pointer; border: none; background: transparent; font-size: 20px;" onclick="document.getElementById('image-upload').click()" title="上传图片">
+                📎
+            </button>
+
+            <div id="image-preview" style="display: none; position: absolute; bottom: 100%; left: 0; background: #2a2b32; padding: 8px; border-radius: 8px; border: 1px solid #565869; margin-bottom: 8px; z-index: 10;">
+                <img id="preview-img" src="" style="max-height: 80px; border-radius: 4px; display: block;">
+                <button onclick="clearImage()" style="position: absolute; top: -8px; right: -8px; background: #ef4444; color: white; border: none; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: bold;">×</button>
+            </div>
+
+            <textarea id="message-input" placeholder="输入消息... (Shift+Enter换行, Enter发送)" rows="1"></textarea>
+            <button type="button" class="enhance-btn" onclick="enhancePrompt(this)" title="智能扩写">
+                🪄 <span class="enhance-btn-text">智能扩写</span>
+            </button>
+            <button class="send-btn" onclick="sendMessage()">
+                <span class="send-icon">➤</span>
+            </button>
+        </div>
+            <div class="input-hint">使用 Shift + Enter 换行，Enter 发送消息</div>
+    </div>
+</div>
+
+<script>
+    let currentSessionId = null;
+    let sessions = [];
+    let isSending = false;
+    
+    // --- 新增的多模态图片上传模块 ---
+    let currentImageBase64 = null;
+    
+    function handleImageSelect(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            currentImageBase64 = e.target.result;
+            document.getElementById('preview-img').src = currentImageBase64;
+            document.getElementById('image-preview').style.display = 'block';
+        };
+        reader.readAsDataURL(file);
+    }
+    
+    function clearImage() {
+        currentImageBase64 = null;
+        document.getElementById('image-upload').value = '';
+        document.getElementById('image-preview').style.display = 'none';
+    }
+
+    // --- 输入框自适应高度：随内容长度撑高，超过 max-height 后出滚动条 ---
+    function autoResizeInput() {
+        const input = document.getElementById('message-input');
+        if (!input) return;
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+    }
+async function downloadWithPicker(url, filename) {
+    try {
+        // 1. 获取图片数据
+        const response = await fetch(url);
+        const blob = await response.blob();
+
+        // 2. 检查浏览器是否支持现代的文件系统 API (Chrome/Edge 支持)
+        if ('showSaveFilePicker' in window) {
+            const handle = await window.showSaveFilePicker({
+                suggestedName: filename,
+                types: [{
+                    description: '校园生成图像',
+                    accept: { 'image/jpeg': ['.jpg'] },
+                }],
+            });
+            
+            // 创建写入流并保存
+            const writable = await handle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+        } else {
+            // 3. 兼容性方案：如果浏览器不支持（如 Firefox），退回到普通下载
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+    } catch (err) {
+        if (err.name !== 'AbortError') {
+            console.error('下载失败:', err);
+            // 发生意外错误时，尝试强制普通下载兜底
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            link.click();
+        }
+    }
+}
+function getAuthToken() { return localStorage.getItem('jwt_token'); }
+
+// 用户主动触发：专家点评（LLaVA 分析最近一张图）
+function requestAnalysis() {
+    const input = document.getElementById('message-input');
+    if (!input) return;
+    input.value = '请详细分析这张校园照片的建筑风格、天气光照与植被特征';
+    sendMessage();
+}
+
+function checkAuth() {
+    if (!getAuthToken()) { window.location.href = '/login.html'; return false; }
+    return true;
+}
+
+async function handleAuthResponse(response) {
+    if (response.status === 401) {
+        alert('登录已过期，请重新登录');
+        localStorage.removeItem('jwt_token');
+        localStorage.removeItem('username');
+        window.location.href = '/login.html';
+        throw new Error('Unauthorized');
+    }
+    return response;
+}
+
+// ── 页面初始化：只加载已有会话，不自动创建 ──
+window.addEventListener('load', async () => {
+    if (!checkAuth()) return;
+
+    // 输入框：自适应高度 + Enter 发送 / Shift+Enter 换行
+    const input = document.getElementById('message-input');
+    if (input) {
+        input.addEventListener('input', autoResizeInput);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
+    }
+
+    const username = localStorage.getItem('username');
+    if (username) {
+        document.getElementById('chat-title').innerHTML =
+            `虚拟校园场景生成系统 <span style="font-size:0.8em;color:#666;">(当前用户：${escapeHtml(username)})</span>`;
+    }
+
+    await loadSessions();
+
+    // 有会话就选第一个，没有就停在欢迎页，等用户点"新增对话"
+    if (sessions.length > 0) {
+        // 过滤掉空会话（0条对话且标题为"新对话"）
+        const nonEmpty = sessions.filter(s => s.turn_count > 0 || s.title !== '新对话');
+        const target = nonEmpty.length > 0 ? nonEmpty[0] : sessions[0];
+        switchSession(target.session_id);
+    }
+});
+
+// ── 创建新会话（只在用户主动点击时调用）──
+async function createNewSession() {
+    try {
+        const token = getAuthToken();
+        const response = await fetch('/api/sessions/new', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }
+        });
+        await handleAuthResponse(response);
+        if (!response.ok) throw new Error('创建会话失败');
+
+        const data = await response.json();
+        currentSessionId = data.session_id;
+        await loadSessions();
+        renderSessions();
+        showWelcome();
+    } catch (error) {
+        console.error('创建会话失败:', error);
+        alert('创建新对话失败，请重试');
+    }
+}
+
+async function loadSessions() {
+    try {
+        const token = getAuthToken();
+        const response = await fetch('/api/sessions', {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        await handleAuthResponse(response);
+        if (!response.ok) throw new Error('加载会话列表失败');
+        sessions = await response.json();
+
+        // 清理：删除空的"新对话"（0条消息），保留当前会话
+        for (const s of sessions) {
+            if (s.turn_count === 0 && s.title === '新对话' && s.session_id !== currentSessionId) {
+                deleteSessionSilent(s.session_id);
+            }
+        }
+
+        // 重新加载（清理后）
+        const r2 = await fetch('/api/sessions', {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        sessions = await r2.json();
+        renderSessions();
+    } catch (error) {
+        console.error('加载会话失败:', error);
+    }
+}
+
+async function deleteSessionSilent(sessionId) {
+    try {
+        const token = getAuthToken();
+        await fetch(`/api/sessions/${sessionId}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+    } catch (_) {}
+}
+
+function renderSessions() {
+    const container = document.getElementById('sessions-list');
+    if (sessions.length === 0) {
+        container.innerHTML = '<div class="no-sessions">暂无对话</div>';
+        return;
+    }
+    container.innerHTML = sessions.map(session => `
+        <div class="session-item ${session.session_id === currentSessionId ? 'active' : ''}"
+             onclick="switchSession('${session.session_id}')">
+            <div class="session-title">${escapeHtml(session.title)}</div>
+            <div class="session-info">${session.turn_count} 条对话</div>
+        </div>
+    `).join('');
+}
+
+async function switchSession(sessionId) {
+    currentSessionId = sessionId;
+    renderSessions();
+    await loadHistory(sessionId);
+    const session = sessions.find(s => s.session_id === sessionId);
+    if (session) {
+        const uname = localStorage.getItem('username');
+        document.getElementById('chat-title').innerHTML =
+            `${escapeHtml(session.title)} <span style="font-size:0.8em;color:#666;">(@${escapeHtml(uname || '')})</span>`;
+    }
+}
+
+async function loadHistory(sessionId) {
+    try {
+        const token = getAuthToken();
+        const response = await fetch(`/api/sessions/${sessionId}/history`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        await handleAuthResponse(response);
+        if (!response.ok) throw new Error('加载历史失败');
+
+        const history = await response.json();
+        const container = document.getElementById('messages');
+
+        if (history.length === 0) { showWelcome(); return; }
+
+        container.innerHTML = history.map(msg => `
+            <div class="message ${msg.role}">
+                <div class="message-avatar">${msg.role === 'user' ? '👤' : '🤖'}</div>
+                <div class="message-content">${messageBodyHtml(msg)}</div>
+            </div>
+        `).join('');
+        container.scrollTop = container.scrollHeight;
+    } catch (error) {
+        console.error('加载历史失败:', error);
+    }
+}
+
+function showWelcome() {
+    document.getElementById('messages').innerHTML = `
+        <div class="welcome-message">
+            <h2>👋 你好！</h2>
+            <p>描述你想要的校园场景，我会为你生成对应景观图。</p>
+        </div>`;
+}
+
+// ── 聊天发送与显示（修复专家点评长文本截断问题） ──
+async function sendMessage() {
+        if (isSending) return;
+        const input = document.getElementById('message-input');
+        const message = input.value.trim();
+        if (!message && !currentImageBase64) return;
+        if (!currentSessionId) await createNewSession();
+
+        isSending = true;
+
+        const container = document.getElementById('messages');
+        const welcome = container.querySelector('.welcome-message');
+        if (welcome) welcome.remove();
+
+        // 渲染用户发送的内容
+        let userContentHtml = "";
+        if (currentImageBase64) {
+            userContentHtml += `<img src="${currentImageBase64}" style="max-width: 100%; max-height: 250px; border-radius: 8px; margin-bottom: 8px; display: block;">`;
+        }
+        // 如果是从面板发出的请求且没有写文字，给个默认提示
+        let displayMessage = message;
+        userContentHtml += `<div>${escapeHtml(displayMessage)}</div>`;
+
+        container.innerHTML += `
+            <div class="message user">
+                <div class="message-avatar">👤</div>
+                <div class="message-content">${userContentHtml}</div>
+            </div>
+            <div class="message assistant" id="current-response">
+                <div class="message-avatar">🤖</div>
+                <div class="message-body">
+                    <div class="thinking-section" style="display:none;">
+                        <div class="thinking-header" onclick="toggleThinking(this)">
+                            <span class="thinking-icon">💭</span> <span class="thinking-title">正在思考</span> <span class="thinking-toggle">▼</span>
+                        </div>
+                        <div class="thinking-content"></div>
+                    </div>
+                    <div class="message-content typing-indicator"><span></span><span></span><span></span></div>
+                </div>
+            </div>`;
+        
+        container.scrollTop = container.scrollHeight;
+        const imageToPost = currentImageBase64;
+        
+        // 只有当有文字输入时才清空，防止清空掉默认提示
+        if (input.value) input.value = '';
+        input.style.height = 'auto';  // 重置 textarea 高度，下次输入从单行开始
+        clearImage();
+
+        try {
+            const token = getAuthToken();
+            
+            let bodyData = { message: message, image_base64: imageToPost };
+
+            const response = await fetch(`/api/sessions/${currentSessionId}/chat/stream`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify(bodyData)
+            });
+
+            const lastMsg = document.getElementById('current-response');
+            const contentDiv = lastMsg.querySelector('.message-content');
+            const thinkingSection = lastMsg.querySelector('.thinking-section');
+            const thinkingContent = lastMsg.querySelector('.thinking-content');
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            
+            // 加入 Buffer 缓冲池处理长文本截断
+            let buffer = '';
+            let fullThinking = '';
+            let isStreamFinished = false;
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done || isStreamFinished) break;
+                
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split('\n');
+                
+                buffer = lines.pop();
+
+                for (const line of lines) {
+                    if (!line.startsWith('data: ')) continue;
+                    const jsonStr = line.slice(6).trim();
+                    if (!jsonStr) continue;
+                    
+                    try {
+                        const data = JSON.parse(jsonStr);
+                        if (data.token && data.type === 'thinking') {
+                            fullThinking += data.token;
+                            thinkingContent.textContent = fullThinking;
+                            thinkingSection.style.display = 'block';
+                        } else if (data.done) {
+                            contentDiv.classList.remove('typing-indicator');
+                            contentDiv.innerHTML = data.message;
+                            lastMsg.removeAttribute('id');
+                            
+                            isStreamFinished = true; 
+                            break;
+                        }
+                    } catch (err) {
+                        // 等待下一批数据拼接完整
+                    }
+                }
+                container.scrollTop = container.scrollHeight;
+            }
+        } catch (e) {
+            console.error("发送失败", e);
+        } finally {
+            isSending = false;
+            input.focus();
+
+            const fallbackDiv = document.querySelector('#current-response .message-content.typing-indicator');
+            if (fallbackDiv) {
+                fallbackDiv.classList.remove('typing-indicator');
+                fallbackDiv.innerHTML = "<span style='color:red;'>⚠️ 网络或解析异常，请重试。</span>";
+            }
+        }
+        // 会话列表刷新放在状态重置之后，fire-and-forget，避免阻塞下一次发送
+        loadSessions().catch(err => console.error("刷新会话列表失败", err));
+    }
+
+function toggleThinking(header) {
+    const content = header.parentElement.querySelector('.thinking-content');
+    const toggle = header.querySelector('.thinking-toggle');
+    const isHidden = content.style.display === 'none' || !content.style.display;
+    content.style.display = isHidden ? 'block' : 'none';
+    toggle.textContent = isHidden ? '▲' : '▼';
+}
+
+async function deleteCurrentSession() {
+    if (!currentSessionId) return;
+    if (!confirm('确定要删除当前对话吗？')) return;
+    try {
+        const token = getAuthToken();
+        const response = await fetch(`/api/sessions/${currentSessionId}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        await handleAuthResponse(response);
+        if (!response.ok) throw new Error('删除失败');
+        currentSessionId = null;
+        await loadSessions();
+        if (sessions.length > 0) {
+            switchSession(sessions[0].session_id);
+        } else {
+            showWelcome();
+            document.getElementById('chat-title').innerHTML = '虚拟校园场景生成';
+        }
+    } catch (error) {
+        alert('删除失败，请重试');
+    }
+}
+
+function handleLogout() {
+    if (confirm('确定要退出登录吗？')) {
+        localStorage.removeItem('jwt_token');
+        localStorage.removeItem('username');
+        window.location.href = '/login.html';
+    }
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+function messageBodyHtml(msg) {
+    const c = msg.content;
+    if (msg.role === 'assistant' && typeof c === 'string' && c.trim().startsWith('<')) return c;
+    return escapeHtml(c);
+}
+
+
+    // 1. 打开图库并拉取数据
+    async function openGalleryModal() {
+        document.getElementById('gallery-modal').style.display = 'flex';
+        document.getElementById('modal-title').innerText = '🖼️ 生成历史记录';
+        document.getElementById('gallery-content').style.display = 'grid';
+        document.getElementById('dashboard-content').style.display = 'none';
+        const container = document.getElementById('gallery-content');
+        container.innerHTML = '<div style="color:#8e8ea0; grid-column: 1/-1; text-align:center; padding: 80px;">⏳ 正在读取数据库资产...</div>';
+
+        try {
+            const token = getAuthToken();
+            const response = await fetch('/api/gallery', { headers: { 'Authorization': `Bearer ${token}` } });
+            const gallery = await response.json();
+
+            if (gallery.length === 0) {
+                container.innerHTML = '<div style="color:#8e8ea0; grid-column: 1/-1; text-align:center; padding: 80px;">📭 暂无图片，去聊两句生成一张吧！</div>';
+                return;
+            }
+
+            // 💡 注入自定义的纤细滚动条样式 
+            const scrollStyle = `
+            <style>
+                .gallery-desc-box::-webkit-scrollbar { width: 6px; }
+                .gallery-desc-box::-webkit-scrollbar-track { background: rgba(0,0,0,0.1); border-radius: 4px; }
+                .gallery-desc-box::-webkit-scrollbar-thumb { background: #565869; border-radius: 4px; }
+                .gallery-desc-box::-webkit-scrollbar-thumb:hover { background: #8e8ea0; }
+            </style>`;
+
+            // 💡 修正开头空白问题，并增大描述窗口高度
+            container.innerHTML = scrollStyle + gallery.map(item => {
+                
+                // 1. 极致纯净的标签提取
+                let rawPrompt = item.prompt || "校园";
+                let cleanName = rawPrompt.replace(/(请|帮我|给我|画|生成|一个|一张|的|虚拟|场景|图片|照片)/g, '').trim();
+                if (!cleanName) cleanName = "校园";
+                if (cleanName.length > 15) cleanName = cleanName.substring(0, 15) + '...';
+
+                // 判断是否生成了描述
+                let analysisText = item.analysis ? item.analysis.trim() : ""; // 强行清理前后不可见空格
+                let descColor = analysisText.includes('暂未生成描述') ? '#8e8ea0' : '#d1d5db';
+                let descFontStyle = analysisText.includes('暂未生成描述') ? 'italic' : 'normal';
+
+                return `
+                <div style="background: #2a2b32; border-radius: 12px; overflow: hidden; border: 1px solid #3f4150; display: flex; flex-direction: column; min-height: 560px; transition: transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-4px)'; this.style.boxShadow='0 12px 24px rgba(0,0,0,0.5)'" onmouseout="this.style.transform='translateY(0)'; this.style.boxShadow='none'">
+
+                    <div style="width: 100%; height: 240px; overflow: hidden; cursor: zoom-in; flex-shrink: 0;" onclick="openLightbox('${item.url}')" title="点击全屏查看">
+                        <img src="${item.url}" style="width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.3s;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">
+                    </div>
+
+                    <div style="padding: 20px; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px;">
+
+                        <div style="display: flex; align-items: center; gap: 10px; flex-shrink: 0;">
+                            <span style="color: #8e8ea0; white-space: nowrap; font-size: 1em;">生成标签：</span>
+                            <span title="${escapeHtml(cleanName)}" style="color: #19c37d; font-weight: bold; font-size: 0.95em; background: rgba(25,195,125,0.15); padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(25,195,125,0.3); max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: middle;">
+                                ${escapeHtml(cleanName)}
+                            </span>
+                        </div>
+
+                        <div style="display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0;">
+                            <span style="color: #8e8ea0; font-size: 1em; flex-shrink: 0;">专家点评：</span>
+                            <div class="gallery-desc-box" style="background: rgba(0,0,0,0.25); border: 1px solid #3f4150; border-radius: 8px; padding: 12px; color: ${descColor}; font-style: ${descFontStyle}; line-height: 1.6; font-size: 0.9em; white-space: pre-wrap; word-break: break-word; flex: 1; min-height: 80px; overflow-y: auto; box-shadow: inset 0 2px 4px rgba(0,0,0,0.15);">${escapeHtml(analysisText)}</div>
+                        </div>
+
+                        <div style="display: flex; align-items: center; justify-content: space-between; padding-top: 16px; border-top: 1px dashed #3f4150; flex-shrink: 0;">
+                            <div style="display: flex; align-items: center; gap: 8px;">
+                                <span style="color: #8e8ea0; font-size: 0.95em;">时间：</span>
+                                <span style="color: #a1a1aa; font-family: monospace; font-size: 1.05em;">${item.date}</span>
+                            </div>
+                            <button onclick="downloadWithPicker('${item.url}', '${item.url.split('/').pop()}')" style="background: #19c37d; color: #fff; border: none; border-radius: 6px; padding: 6px 16px; font-size: 0.9em; font-weight: bold; cursor: pointer; transition: background 0.2s; box-shadow: 0 2px 8px rgba(25,195,125,0.3);" onmouseover="this.style.background='#15a367'" onmouseout="this.style.background='#19c37d'">
+                                💾 下载
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                `;
+            }).join('');
+        } catch (error) {
+            container.innerHTML = '<div style="color:#ef4444; grid-column: 1/-1; text-align:center;">❌ 读取失败</div>';
+        }
+    }
+
+    function closeGalleryModal() {
+        document.getElementById('gallery-modal').style.display = 'none';
+    }
+
+    function openDashboardModal() {
+        document.getElementById('gallery-modal').style.display = 'flex';
+        document.getElementById('modal-title').innerText = '📊 数据分析中心';
+        document.getElementById('gallery-content').style.display = 'none';
+        document.getElementById('dashboard-content').style.display = 'block';
+        loadDashboardStats();
+    }
+
+    function reusePrompt(prompt) {
+        closeGalleryModal(); // 关闭图库
+        const input = document.getElementById('message-input');
+        input.value = prompt; // 填入输入框
+        input.focus(); // 聚焦输入框
+        input.style.height = 'auto'; 
+        input.style.height = input.scrollHeight + 'px'; // 自动撑开高度
+    }
+
+    // 3. 额外功能：全屏看图查看器
+    function openLightbox(url) {
+        document.getElementById('lightbox-img').src = url;
+        document.getElementById('lightbox-modal').style.display = 'flex';
+    }
+
+    function closeLightbox() {
+        document.getElementById('lightbox-modal').style.display = 'none';
+    }
+
+async function enhancePrompt(btn) {
+    const input = document.getElementById('message-input');
+    const original = input.value.trim();
+    if (!original) { alert("请先输入一些简单的描述"); return; }
+
+    const oldText = btn ? btn.innerText : '';
+    if (btn) { btn.innerText = "✨ 正在施法..."; btn.disabled = true; }
+
+    try {
+        const token = getAuthToken();
+        const res = await fetch('/api/enhance_prompt', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ prompt: original })
+        });
+        const data = await res.json();
+        if (data.enhanced) {
+            input.value = data.enhanced;
+        } else if (data.error) {
+            alert("扩写失败：" + data.error);
+        }
+    } catch (e) {
+        alert("扩写失败：" + e.message);
+    } finally {
+        if (btn) { btn.innerText = oldText; btn.disabled = false; }
+    }
+}
+
+
+// ==================== 多样性分析看板 ====================
+async function loadDashboardStats() {
+    try {
+        const token = getAuthToken();
+        const res = await fetch('/api/stats', { headers: { 'Authorization': `Bearer ${token}` } });
+        const data = await res.json();
+
+        document.getElementById('stat-total').innerText = data.total_images;
+
+        const donut = document.getElementById('stat-donut');
+        const bars = document.getElementById('stat-bars');
+        if (!data.top_features || data.top_features.length === 0) {
+            const empty = `
+                <div style="text-align:center; color:#8e8ea0; padding:40px 20px; line-height:1.8;">
+                    <div style="font-size:2.5em; margin-bottom:12px;">📊</div>
+                    <div style="font-size:1em; color:#ececf1; margin-bottom:6px;">暂无特征统计数据</div>
+                    <div style="font-size:0.85em;">使用文字描述生成图片后，<br>这里会显示你最常用的景观特征 Top 10。</div>
+                </div>`;
+            donut.innerHTML = empty;
+            bars.innerHTML = empty;
+            return;
+        }
+
+        const palette = ['#19c37d','#3b82f6','#f59e0b','#ef4444','#a855f7','#06b6d4','#ec4899','#84cc16','#eab308','#64748b'];
+        const totalCount = data.top_features.reduce((s, f) => s + f.count, 0) || 1;
+        const cx = 110, cy = 110, r = 80, sw = 28;
+        const C = 2 * Math.PI * r;
+        let offset = 0;
+        const segs = data.top_features.map((f, i) => {
+            const frac = f.count / totalCount;
+            const dash = frac * C;
+            const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${palette[i % palette.length]}" stroke-width="${sw}" stroke-dasharray="${dash.toFixed(2)} ${(C - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"></circle>`;
+            offset += dash;
+            return seg;
+        }).join('');
+        const legend = data.top_features.map((f, i) => {
+            const pct = (f.count / totalCount * 100).toFixed(1);
+            return `<div style="display:flex; align-items:center; gap:8px; font-size:0.85em; color:#ececf1; margin:4px 0;">
+                <span style="width:12px; height:12px; border-radius:3px; background:${palette[i % palette.length]}; flex-shrink:0;"></span>
+                <span style="flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(f.name)}</span>
+                <span style="color:#a1a1aa; font-family:monospace;">${pct}%</span>
+            </div>`;
+        }).join('');
+        donut.innerHTML = `
+            <div style="display:flex; align-items:center; gap:40px; flex-wrap:wrap; justify-content:center; width:100%;">
+                <svg width="220" height="220" viewBox="0 0 220 220">
+                    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="${sw}"></circle>
+                    ${segs}
+                    <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#ececf1" font-size="14">特征命中</text>
+                    <text x="${cx}" y="${cy + 18}" text-anchor="middle" fill="#19c37d" font-size="22" font-weight="bold">${totalCount}</text>
+                </svg>
+                <div style="flex:1; min-width:200px; max-width:340px;">${legend}</div>
+            </div>`;
+
+        const maxCount = data.top_features[0].count;
+        bars.innerHTML = data.top_features.map((f, i) => {
+            const percent = (f.count / maxCount) * 100;
+            const color = i < 3 ? 'linear-gradient(90deg, #f59e0b, #ef4444)' : 'linear-gradient(90deg, #19c37d, #3b82f6)';
+            return `
+            <div style="margin-bottom: 20px;">
+               <div style="display: flex; justify-content: space-between; color: #ececf1; margin-bottom: 6px; font-size: 0.9em;">
+                   <span style="font-weight: bold;">${i+1}. ${escapeHtml(f.name)}</span>
+                   <span style="color: #a1a1aa;">${f.count} 次生成</span>
+               </div>
+               <div style="width: 100%; background: rgba(0,0,0,0.3); border-radius: 10px; height: 14px; overflow: hidden; border: 1px solid #3f4150;">
+                   <div data-percent="${percent}" style="width: 0%; background: ${color}; height: 100%; border-radius: 10px; transition: width 1s cubic-bezier(0.4, 0, 0.2, 1);"></div>
+               </div>
+            </div>`;
+        }).join('');
+
+        setTimeout(() => {
+            bars.querySelectorAll('[data-percent]').forEach(el => {
+                el.style.width = el.dataset.percent + '%';
+            });
+        }, 50);
+
+    } catch (e) {
+        console.error("加载统计失败", e);
+        document.getElementById('stat-bars').innerHTML =
+            '<div style="color:#ef4444; text-align:center; padding:20px;">❌ 统计数据加载失败</div>';
+    }
+}
+</script>
+<div id="gallery-modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 1000; flex-direction: column; backdrop-filter: blur(8px);">
+    <div style="padding: 16px 24px; border-bottom: 1px solid #3f4150; display: flex; justify-content: space-between; align-items: center; background: #2a2b32;">
+        <div style="display: flex; gap: 20px;">
+            <h2 id="modal-title" style="margin: 0; color: #fff; font-size: 1.2em; padding-bottom: 4px; border-bottom: 2px solid #19c37d;">🖼️ 视觉资产中心</h2>
+        </div>
+        <button onclick="closeGalleryModal()" style="background: transparent; border: none; color: #8e8ea0; font-size: 28px; cursor: pointer;">&times;</button>
+    </div>
+    
+    <div id="gallery-content" style="flex: 1; overflow-y: auto; padding: 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 24px; background: #1a1b21;">
+    </div>
+
+    <div id="dashboard-content" style="flex: 1; overflow-y: auto; padding: 40px; background: #1a1b21; display: none;">
+        <div style="max-width: 800px; margin: 0 auto;">
+            <div style="background: linear-gradient(135deg, #2a2b32, #1e1e24); border: 1px solid #3f4150; border-radius: 16px; padding: 30px; text-align: center; margin-bottom: 30px; box-shadow: 0 10px 30px rgba(0,0,0,0.3);">
+                <h3 style="color: #8e8ea0; margin-top: 0;">累计生成图像总数</h3>
+                <div id="stat-total" style="font-size: 4em; font-weight: bold; background: linear-gradient(135deg, #19c37d, #3b82f6); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">0</div>
+            </div>
+            
+            <h3 style="color: #fff; border-left: 4px solid #4fc3f7; padding-left: 10px; margin-bottom: 20px;">🥧 特征分布饼图</h3>
+            <div id="stat-donut" style="background: #2a2b32; border: 1px solid #3f4150; border-radius: 16px; padding: 30px; margin-bottom: 30px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); min-height: 280px; display: flex; align-items: center; justify-content: center;"></div>
+
+            <h3 style="color: #fff; border-left: 4px solid #4fc3f7; padding-left: 10px; margin-bottom: 20px;">🔥 校园景观特征生成偏好 Top 10</h3>
+            <div id="stat-bars" style="background: #2a2b32; border: 1px solid #3f4150; border-radius: 16px; padding: 30px; box-shadow: 0 10px 30px rgba(0,0,0,0.3);">
+                </div>
+        </div>
+    </div>
+</div>
+
+<div id="lightbox-modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); z-index: 2000; justify-content: center; align-items: center; cursor: zoom-out;" onclick="closeLightbox()">
+    <img id="lightbox-img" src="" style="max-width: 90%; max-height: 90%; border-radius: 8px; box-shadow: 0 0 30px rgba(0,0,0,0.8);">
+</div>
+</body>
+</html>
